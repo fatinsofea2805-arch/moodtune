@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="MoodTune: pick a mood, preview tracks and save your favorites.">
+  <title>MoodTune: Pick a mood. Press play. Feel it.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" class="app">
+
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="MoodTune home">
+        <span class="logo" aria-hidden="true">♪</span>
+        <span class="brand-name">MoodTune</span>
+      </a>
+      <label class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <span class="sr-only">Filter tracks</span>
+        <input type="search" id="search-input" placeholder="Search for songs, artists, or moods..." autocomplete="off">
+      </label>
+    </header>
+
+    <section class="hero">
+      <div class="hero-text">
+        <h1>What’s your <span class="gradient-text">vibe today?</span></h1>
+        <p class="tagline">Pick a mood. Press play. Feel it.</p>
+        <div class="filter-row">
+          <span class="filter-label">Moods</span>
+          <div id="mood-filters" class="mood-filters" role="group" aria-label="Choose a mood"></div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">Regions</span>
+          <div id="region-filters" class="mood-filters" role="group" aria-label="Choose a region"></div>
+        </div>
+      </div>
+      <div class="hero-art">
+        <!-- Replace assets/hero-art.png with your own standalone artwork (transparent PNG works best) -->
+        <img src="assets/hero-art.png" alt="" width="760" height="490">
+      </div>
+    </section>
+
+    <main class="dashboard">
+      <section class="results" aria-labelledby="results-title">
+        <div class="results-head">
+          <h2 id="results-title">Malaysia Picks</h2>
+          <button type="button" id="play-all" class="play-all" data-action="play-all">▶ Play all</button>
+          <p id="status-message" class="status" role="status" aria-live="polite"></p>
+        </div>
+        <div id="results-grid" class="grid"></div>
+      </section>
+
+      <aside class="playlist" aria-labelledby="playlist-title">
+        <h2 id="playlist-title">My Playlist <span id="fav-counter" class="badge">0</span></h2>
+        <button type="button" id="play-playlist" class="play-all wide" data-action="play-playlist">▶ Play my playlist</button>
+        <div id="favorites-list" class="fav-list"></div>
+      </aside>
+    </main>
+
+    <footer class="credits">
+      Music from the <a href="https://audius.co" target="_blank" rel="noopener">Audius</a> open music API (full songs) and the
+      <a href="https://performance-partners.apple.com/search-api" target="_blank" rel="noopener">iTunes Search API</a> (30-second previews) · Built with vanilla JavaScript
+    </footer>
+
+    <!-- ========== YouTube mini player (full songs) ==========
+         YouTube's rules require the video to stay visible (at least 200×200) while it plays. -->
+    <div id="video-dock" class="video-dock" hidden>
+      <div id="yt-player"></div>
+    </div>
+
+    <!-- ========== Bottom player bar ========== -->
+    <section class="player" aria-label="Now playing">
+      <div class="np">
+        <div id="np-art" class="np-art" aria-hidden="true">♪</div>
+        <div class="np-text">
+          <strong id="np-title">Nothing playing</strong>
+          <span id="np-artist">Pick a track to start</span>
+        </div>
+        <button type="button" id="np-like" class="ctrl heart-ctrl" data-action="like-current" aria-label="Save current track to playlist"></button>
+        <a id="np-link" class="ctrl link-ctrl" href="#" target="_blank" rel="noopener" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4"/></svg>
+        </a>
+      </div>
+
+      <div class="controls">
+        <div class="buttons">
+          <button type="button" id="btn-shuffle" class="ctrl" data-action="shuffle" aria-label="Shuffle" aria-pressed="false"></button>
+          <button type="button" id="btn-prev" class="ctrl" data-action="prev" aria-label="Previous track"></button>
+          <button type="button" id="btn-play" class="ctrl main-play" data-action="toggle" aria-label="Play"></button>
+          <button type="button" id="btn-next" class="ctrl" data-action="next" aria-label="Next track"></button>
+          <button type="button" id="btn-repeat" class="ctrl" data-action="repeat" aria-label="Repeat: off"></button>
+        </div>
+        <div class="progress">
+          <span id="time-current" class="time">0:00</span>
+          <input type="range" id="seek" class="range" min="0" max="100" step="0.1" value="0" aria-label="Seek">
+          <span id="time-total" class="time">0:00</span>
+        </div>
+      </div>
+
+      <div class="volume">
+        <button type="button" id="full-toggle" class="full-toggle" data-action="full-songs" aria-pressed="true" hidden>Full songs: On</button>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+        <input type="range" id="volume" class="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
+      </div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
