@@ -89,6 +89,12 @@ const state = {
   error: null,
   notice: null,         // small, non-fatal message
 
+  // Search all music (used when nothing on screen matches the search box)
+  globalQuery: '',      // the search term the results below belong to
+  globalResults: [],    // songs found across iTunes + Audius
+  searching: false,     // true while searching all music
+  searchToken: 0,       // ignores out-of-date searches
+
   // Bookkeeping (not shown on screen, but still kept in the single state object)
   requestId: 0,         // ignores out-of-date API responses
   playToken: 0,         // ignores slow YouTube lookups for a song you already skipped
@@ -170,6 +176,7 @@ function isFavorite(id) {
 
 function findTrack(id) {
   return state.items.find(t => t.id === id)
+    || state.globalResults.find(t => t.id === id)
     || state.favorites.find(t => t.id === id)
     || state.queue.find(t => t.id === id);
 }
@@ -183,12 +190,30 @@ function isCurrent(id) {
   return Boolean(current && current.id === id);
 }
 
-function visibleTracks() {
-  const q = state.query.trim().toLowerCase();
+function normalizeQuery(text) {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+// Songs on screen that match the search box (instant filter)
+function localMatches() {
+  const q = normalizeQuery(state.query);
   if (!q) return state.items;
-  return state.items.filter(t =>
-    `${t.title} ${t.artist} ${t.genre} ${t.mood}`.toLowerCase().includes(q)
-  );
+  // Every word must appear somewhere (any order), e.g. "bts still with you"
+  const words = q.split(/\s+/);
+  return state.items.filter(t => {
+    const text = `${t.title} ${t.artist} ${t.genre} ${t.mood}`.toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+}
+
+// Search results = matches on screen first (instant), then everything found
+// across iTunes + Audius for the same words (added after a short pause)
+function visibleTracks() {
+  const q = normalizeQuery(state.query);
+  const local = localMatches();
+  if (!q || state.globalQuery !== q) return local;
+  const shown = new Set(local.map(t => t.id));
+  return [...local, ...state.globalResults.filter(t => !shown.has(t.id))];
 }
 
 // Both APIs are mapped to the same track shape (smaller storage, predictable UI)
@@ -298,6 +323,13 @@ async function searchItunesArtist(artist, country) {
   return (data.results || []).filter(r => r.trackId && r.previewUrl).map(fromItunes);
 }
 
+// Free-text iTunes search (songs, artists or albums)
+async function searchItunes(term) {
+  const params = new URLSearchParams({ term, country: 'MY', media: 'music', entity: 'song', limit: '20' });
+  const data = await jsonp(`${ITUNES_API}?${params}`);
+  return (data.results || []).filter(r => r.trackId && r.previewUrl).map(fromItunes);
+}
+
 // A mix of songs from a few random artists, loaded in parallel
 async function fetchItunesMix(filter) {
   const picks = shuffleArray(filter.artists).slice(0, ARTISTS_PER_MIX);
@@ -338,9 +370,72 @@ async function fetchTracks() {
   }
 }
 
+// 5e. Search all music: iTunes (famous artists) and Audius in parallel
+async function searchAllMusic(query) {
+  const q = normalizeQuery(query);
+  const token = ++state.searchToken;
+  state.searching = true;
+  state.notice = null;
+  render();
+
+  try {
+    const [itunes, audius] = await Promise.allSettled([searchItunes(q), fetchAudius(q)]);
+    if (token !== state.searchToken) return; // the user kept typing
+    if (itunes.status === 'rejected' && audius.status === 'rejected') {
+      throw new Error('Both music services failed');
+    }
+    const found = [
+      ...(itunes.status === 'fulfilled' ? itunes.value : []),
+      ...(audius.status === 'fulfilled' ? audius.value.slice(0, 8) : [])
+    ];
+    state.globalQuery = q;
+    state.globalResults = found;
+  } catch (err) {
+    if (token !== state.searchToken) return;
+    state.globalQuery = q;
+    state.globalResults = [];
+    state.notice = 'Could not search all music right now. Check your connection and try again.';
+  } finally {
+    if (token === state.searchToken) {
+      state.searching = false;
+      render();
+    }
+  }
+}
+
+let searchTimer = null; // debounce timer (a browser handle, not app data)
+
+function handleSearchInput() {
+  state.query = searchInput.value;
+  render(); // instant filter of the songs on screen
+
+  // Then search all music once the user pauses typing
+  clearTimeout(searchTimer);
+  const q = normalizeQuery(state.query);
+  if (q.length >= 2 && state.globalQuery !== q) {
+    searchTimer = setTimeout(() => {
+      if (normalizeQuery(state.query) === q) searchAllMusic(q);
+    }, 500);
+  } else if (!q) {
+    state.searchToken++;      // cancel any search still running
+    state.searching = false;
+  }
+}
+
+function clearSearch() {
+  clearTimeout(searchTimer);
+  state.query = '';
+  state.globalQuery = '';
+  state.globalResults = [];
+  state.searching = false;
+  state.searchToken++;
+  searchInput.value = '';
+}
+
 function selectFilter(id) {
   // Re-clicking an iTunes mix loads a fresh set of artists; other filters stay put
-  if (state.filter === id && !state.error && getFilter(id).source !== 'itunes') return;
+  if (state.filter === id && !state.error && !state.query && getFilter(id).source !== 'itunes') return;
+  clearSearch(); // picking a mood or region starts from a clean list
   state.filter = id;
   saveSettings();
   fetchTracks();
@@ -782,6 +877,7 @@ function renderStatus() {
   let text = '';
   let tone = '';
   if (state.loading) { text = 'Loading tracks…'; tone = 'is-loading'; }
+  else if (state.searching) { text = 'Searching all music…'; tone = 'is-loading'; }
   else if (state.error) { text = state.error; tone = 'is-error'; }
   else if (state.notice) { text = state.notice; tone = 'is-notice'; }
   statusMessage.textContent = text;
@@ -818,7 +914,9 @@ function trackCard(track) {
 }
 
 function renderResults() {
-  resultsTitle.textContent = getFilter(state.filter).label;
+  resultsTitle.textContent = state.query.trim()
+    ? `Results for “${state.query.trim()}”`
+    : getFilter(state.filter).label;
   const tracks = visibleTracks();
 
   const resultsPlaying = state.queueSource === 'results' && state.isPlaying;
@@ -845,10 +943,17 @@ function renderResults() {
   }
 
   if (tracks.length === 0) {
+    const q = state.query.trim();
+    let message = 'Try another mood or region.';
+    if (q && state.searching) message = `Searching all music for “${escapeHTML(q)}”…`;
+    else if (q && state.globalQuery === normalizeQuery(q)) message = `No songs found for “${escapeHTML(q)}”. Try another name or spelling.`;
+    else if (q && q.length < 2) message = 'Keep typing to search all music.';
+    else if (q) message = `Searching all music for “${escapeHTML(q)}”…`;
+
     resultsGrid.innerHTML = `
       <div class="empty">
-        <p class="empty-title">No tracks found</p>
-        <p>${state.query ? `Nothing matches “${escapeHTML(state.query)}”. Try another word.` : 'Try another mood or region.'}</p>
+        <p class="empty-title">${message.includes('Searching') ? '🔎 Searching…' : 'No tracks found'}</p>
+        <p>${message}</p>
       </div>`;
     return;
   }
@@ -999,9 +1104,15 @@ function setupEventListeners() {
   app.addEventListener('click', handleClick);
 
   // Live filter: the input sits outside the re-rendered areas, so it keeps focus
-  searchInput.addEventListener('input', () => {
-    state.query = searchInput.value;
-    render();
+  searchInput.addEventListener('input', handleSearchInput);
+
+  // Enter = search all music straight away
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    clearTimeout(searchTimer);
+    const q = normalizeQuery(searchInput.value);
+    if (q.length >= 2) searchAllMusic(q);
   });
 
   // Sliders use 'input' events (they are not clicks)
